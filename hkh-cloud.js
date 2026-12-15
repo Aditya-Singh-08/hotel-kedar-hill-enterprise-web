@@ -11,6 +11,7 @@
   let lastWrite = Promise.resolve();
   let applyingRemote = false;
   let refreshTimer = null;
+  let recoveryMode = false;
 
   if (emailInput) {
     emailInput.type = 'email';
@@ -24,9 +25,43 @@
   const foot = document.querySelector('.login-foot');
   if (foot) foot.textContent = 'Changes are saved to the shared Hotel Kedar Hill database and recorded with the account that made them.';
 
+  const resetButton = document.createElement('button');
+  resetButton.type = 'button';
+  resetButton.textContent = 'Forgot password?';
+  resetButton.style.cssText = 'display:block;margin:12px auto 0;background:none;border:0;color:#477a5b;text-decoration:underline;cursor:pointer';
+  if (loginButton) loginButton.insertAdjacentElement('afterend', resetButton);
+
   if (window.supabase && cfg.HKH_SUPABASE_URL && cfg.HKH_SUPABASE_ANON_KEY) {
     db = window.supabase.createClient(cfg.HKH_SUPABASE_URL, cfg.HKH_SUPABASE_ANON_KEY);
+    db.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryMode = true;
+        document.getElementById('loginPass').autocomplete = 'new-password';
+        const passLabel = document.querySelector('label[for="loginPass"]');
+        if (passLabel) passLabel.textContent = 'New password';
+        loginButton.textContent = 'Save new password';
+        setMessage('Choose a new password for your hotel account.', false);
+      }
+    });
   }
+
+  resetButton.onclick = async () => {
+    const email = emailInput.value.trim();
+    if (!db) return setMessage('The shared database is not connected.');
+    if (!email) return setMessage('Enter your work email first.');
+    resetButton.disabled = true;
+    try {
+      const { error } = await db.auth.resetPasswordForEmail(email, {
+        redirectTo: 'https://aditya-singh-08.github.io/hotel-kedar-hill-enterprise-web/'
+      });
+      if (error) throw error;
+      setMessage('If this account exists, Supabase has sent a password reset link to your email.', false);
+    } catch (error) {
+      setMessage('Could not send the reset link: ' + (error.message || 'try again later'));
+    } finally {
+      resetButton.disabled = false;
+    }
+  };
 
   function setMessage(text, isError = true) {
     if (message) {
@@ -140,6 +175,18 @@
     loginButton.disabled = true;
     loginButton.textContent = 'Connecting…';
     try {
+      if (recoveryMode) {
+        const { error } = await db.auth.updateUser({ password });
+        if (error) throw error;
+        await db.auth.signOut();
+        recoveryMode = false;
+        document.getElementById('loginPass').value = '';
+        document.getElementById('loginPass').autocomplete = 'current-password';
+        const passLabel = document.querySelector('label[for="loginPass"]');
+        if (passLabel) passLabel.textContent = 'Password';
+        setMessage('Password updated. Sign in with your new password.', false);
+        return;
+      }
       const { data: authData, error: authError } = await db.auth.signInWithPassword({ email, password });
       if (authError) throw authError;
       currentUser = authData.user;
